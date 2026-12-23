@@ -1,54 +1,56 @@
 # uMap Styler
 
-A Streamlit tool for bulk editing GeoJSON properties through CSV/XLSX-style workflows, including attribute joins and HTML styling for uMap-oriented data.
+Prepare a layer for [uMap](https://umap.hotosm.org/): edit the places as a table, add a list from Excel, and design the pop-up. It also has a review for reports from [ChatMap](https://chatmap.hotosm.org/).
 
-## What it does
+## Where it was used
 
-The application supports workflows for:
+I made it for the evacuation maps in Karangasem, Bali. You can open them: [Tulamben](https://umap.hotosm.org/en/map/route-evacuation-in-tulamben-village-karangasem-ba_1382) and [Amerta Bhuana](https://umap.hotosm.org/en/map/route-evacuation-in-amerta-bhuana-village-karangas_1871). I used it to edit the map data, combine files and style the pop-ups. BPBD Karangasem and the villages collected the data. Nobody else has used the app on a real map yet, as far as I know.
 
-- reading GeoJSON features into a tabular representation;
-- editing feature properties through CSV/XLSX data;
-- joining attributes using a selected key;
-- converting tabular data back to GeoJSON;
-- combining GeoJSON files;
-- generating HTML styling for feature properties.
+The version from December 2026 is a rebuild of that part. It was tested with made-up places, also in HOT uMap.
 
-CSV input is read with UTF-8, Latin-1, and CP1252 fallbacks.
+## Prepare a map layer
 
-## Requirements
+1. In uMap, open **Share and download** and select **full backup**. The file has all layers of the map.
+2. Choose the file in the app, and then one layer. GeoJSON works too, and so do CSV and Excel files with a latitude and a longitude column.
+3. Edit the table in the browser, or download it for Excel and bring it back.
+4. Add a list if you have one. The app says which places it found, which are missing, and which names appear twice.
+5. Choose the title, fields, labels and photo of the pop-up. You see the pop-up of a real place.
+6. Download the file and import it into uMap. The app shows the steps.
 
-Python 3 and the packages listed in `requirements.txt`.
+What you don't change stays as it was: colors, icons, numbers and positions. The app doesn't correct words by itself.
 
-## Run
+There are two kinds of pop-up:
+
+| | Text in each place | One template for the layer |
+|---|---|---|
+| Setting in uMap | None | Paste the template once |
+| Empty fields | Left out | The label still shows |
+| You change a value in uMap later | The pop-up keeps the old text | The pop-up follows |
+
+## Run it
+
+You need Python 3.11 or newer.
 
 ```bash
 pip install -r requirements.txt
 streamlit run app.py
 ```
 
-## Important
+Tests: `python -m unittest discover -s tests`
 
-Keep geometry data intact when using the tabular workflow. Review the resulting GeoJSON before publishing it to another service.
+`layer.py` has the functions for tables, lists and pop-ups. `app.py` has the screens and the ChatMap review. The [spec](specs/001-style-map-layer/spec.md) says what the app must do.
 
-## License
+## Your data
 
-See [LICENSE](LICENSE).
+The app processes files on the server that runs it and does not save them. Names, phone numbers and photos become public when you publish the map, so check that people agreed.
 
-## AI-Assisted Development
+## ChatMap review
 
-This project was developed and/or maintained with AI assistance. AI was used to support parts of the design, implementation, documentation, and/or maintenance workflow. The human maintainer remains responsible for reviewing, validating, and approving the project's code and outputs.
+1. **Review ChatMap reports**: load the newest ChatMap file, check the reports and save corrections.
+2. **Prepare map for uMap**: download only the approved reports, then import them into uMap yourself.
+3. **ChatMap guide**: the same steps in more detail.
 
-
-## ChatMap review and uMap publication workflow
-
-The app now separates the workflow into four destinations in the sidebar:
-
-1. **Beginner guide** — a plain-language overview for first-time users.
-2. **Review ChatMap reports** — load the latest [ChatMap](https://chatmap.hotosm.org/) export, restore a review backup, check reports, and save corrections.
-3. **Prepare map for uMap** — download only approved reports, then manually import the file into [HOT uMap](https://umap.hotosm.org/). Check the map before saving or sharing.
-4. **Advanced tools** — combine/convert GeoJSON, join CSV attributes, and generate HTML styling.
-
-Download the **review ledger backup** after changes and keep it with the project. Upload that ledger in a later session to continue reviewing.
+Download the **saved review progress** after changes and keep it with the project. Upload it next time to continue.
 
 ### Text-quality and consistency review
 
@@ -65,18 +67,8 @@ The ChatMap review panel includes a local text-quality scan for whitespace issue
 - Only records marked `Verified` and without an unresolved source conflict are included in the publishable GeoJSON.
 - Changed records are flagged for re-review instead of silently replacing corrected data. Where a ChatMap feature has no stable ID, the importer uses an unambiguous matching geometry as a fallback; reports at shared locations can be ambiguous and must be checked by a human.
 - The review ledger is the working record. The verified-only GeoJSON is a publication snapshot, not an automatic sync.
-- **This version does not write directly to HOT uMap.** The project map has not yet been created, and authenticated create/update behavior has not been verified. Create the map in [HOT uMap](https://umap.hotosm.org/), import the verified-only GeoJSON through the map editor, and inspect the result before sharing it. Do not upload the review ledger to uMap.
+- **This version does not write directly to HOT uMap.** Import the verified-only GeoJSON through the map editor of [HOT uMap](https://umap.hotosm.org/) and check the result before you share it. Do not upload the review ledger to uMap.
 - ChatMap exports can include personal names, messages, coordinates, and media links. Check consent, data minimization, and public visibility before publishing.
-
-### Tests
-
-Run the review-ledger regression tests with Python 3:
-
-```bash
-python -m unittest discover -s tests -v
-```
-
-The tests load only pure helper functions from `app.py` so Streamlit UI startup is not required.
 
 ### Local Indonesian-English spelling review
 
@@ -87,4 +79,12 @@ The ChatMap text-quality panel can run a local, suggestion-only spelling scan us
 - Source properties and geometry are preserved; conflicted and rejected records are not eligible.
 - A missing suggestion does not mean the text is correct. Grammar, context, and many proper nouns require human review.
 
-The Indonesian Hunspell files in dictionaries/ are from shuLhan/hunspell-id (https://github.com/shuLhan/hunspell-id), distributed under LGPL-3.0-or-later; the upstream license text is included alongside the dictionary. The English dictionary is provided by pyspellchecker. See the upstream projects for license and attribution details.
+The Indonesian Hunspell files in `dictionaries/` are from shuLhan/hunspell-id (https://github.com/shuLhan/hunspell-id), distributed under LGPL-3.0-or-later; the upstream license text is included alongside the dictionary. The English dictionary is provided by pyspellchecker. See the upstream projects for license and attribution details.
+
+## License
+
+See [LICENSE](LICENSE). The dictionary files have their own license, see above.
+
+## AI-assisted development
+
+I made this with AI help for the design, the code and the texts. I check and approve what goes in.
