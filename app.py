@@ -3,6 +3,7 @@ import copy
 import hashlib
 import json
 import re
+import sys
 
 import pandas as pd
 import streamlit as st
@@ -270,7 +271,9 @@ if active_workspace == "Prepare a map layer":
         current = edit_places()
         add_list(current)
         download_layer(current, design_popup(current))
-    st.write("Your files are processed on the server that runs this app and are not saved. Names, phone numbers and photos become public when you publish the map.")
+    st.write(("Your files stay on this device. The app runs inside your browser and sends them nowhere. " if sys.platform == "emscripten" else
+              "Your files are processed on a server in the United States and are not saved. In the [browser version](https://adiatmad.github.io/uMap-styler/) they stay on your device. ")
+             + "Names, phone numbers and photos become public when you publish the map.")
 else:
     st.title({"Review ChatMap reports": "Review ChatMap reports", "Prepare map for uMap": "Approved ChatMap reports"}.get(active_workspace, "How the ChatMap review works"))
 
