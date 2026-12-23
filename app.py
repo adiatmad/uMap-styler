@@ -1,144 +1,44 @@
-"""
-Streamlit app: GeoJSON ↔ CSV bulk properties editor workflow
-Includes all steps with bulk HTML styling
-"""
-
-import streamlit as st
-import pandas as pd
+"""uMap Styler: prepare a layer for uMap, or review reports from ChatMap. The layer functions are in layer.py."""
+import copy
+import hashlib
 import json
-import io
 import re
-import html as html_lib
-from typing import List, Dict, Any
 
-st.set_page_config(page_title="uMap Styler | ChatMap Review", page_icon="🗺️", layout="wide")
+import pandas as pd
+import streamlit as st
+
+import layer
+
+WORKSPACES = ["Prepare a map layer", "Review ChatMap reports", "Prepare map for uMap", "ChatMap guide"]
+EXAMPLE = json.dumps({"type": "FeatureCollection", "features": [
+    {"type": "Feature", "geometry": {"type": "Point", "coordinates": [115.59, -8.27]}, "properties": {"name": "Example field", "type": "Assembly point", "capacity": 350, "contact": "0812 000 000", "_umap_options": {"color": "#FFD600"}}},
+    {"type": "Feature", "geometry": {"type": "Point", "coordinates": [115.6, -8.28]}, "properties": {"name": "Example school", "type": "Assembly point", "capacity": 80}},
+    {"type": "Feature", "geometry": {"type": "LineString", "coordinates": [[115.58, -8.29], [115.59, -8.27]]}, "properties": {"name": "Example road", "type": "Evacuation route", "condition": "Good, 5 m wide"}},
+]}).encode()
+
+st.set_page_config(page_title="uMap Styler", layout="wide")
 st.markdown(
     """
     <style>
-    /* ---------- Design tokens ---------- */
-    :root {
-      --umap-accent: var(--primary-color, #0f766e);
-      --umap-accent-ink: var(--primary-color, #0b5f58);
-      --umap-accent-soft: color-mix(in srgb, var(--primary-color, #0f766e) 9%, transparent);
-      --umap-line: rgba(108, 117, 125, .30);
-      --umap-surface: color-mix(in srgb, currentColor 4%, transparent);
-      --umap-radius: .8rem;
-    }
-
-    /* ---------- Layout ---------- */
-    .block-container {padding-top: 2rem; padding-bottom: 3.5rem; max-width: 1360px;}
-    [data-testid="stHeader"] {display: none;}
-    [data-testid="stSidebar"] {border-right: 1px solid rgba(128,128,128,.22);}
-    [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p {line-height: 1.55;}
-    [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] h2 {margin-bottom: .1rem;}
-    [data-testid="stVerticalBlockBorderWrapper"] {border-radius: var(--umap-radius);}
-
-    /* ---------- Typography scale (overrides Streamlit's oversized headings) ---------- */
-    [data-testid="stAppViewContainer"] h1 {font-size: 2.05rem; font-weight: 750; letter-spacing: -.015em;}
-    [data-testid="stAppViewContainer"] h2 {font-size: 1.38rem; font-weight: 700; letter-spacing: -.01em;}
-    [data-testid="stAppViewContainer"] h3 {font-size: 1.12rem; font-weight: 700;}
-    [data-testid="stAppViewContainer"] h4 {font-size: .98rem; font-weight: 650;}
-    [data-testid="stMarkdownContainer"] p {line-height: 1.6;}
-    [data-testid="stAppViewContainer"] ul {line-height: 1.7;}
-
-    /* ---------- Header block ---------- */
-    .umap-eyebrow {font-size: .74rem; font-weight: 750; letter-spacing: .12em; text-transform: uppercase; color: var(--umap-accent-ink); margin-bottom: -.2rem;}
-    .umap-subtitle {font-size: 1.02rem; opacity: .86; max-width: 780px; line-height: 1.65; margin-bottom: .2rem;}
-    .umap-flow {display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin: .35rem 0 .2rem 0;}
-    .umap-chip {display: inline-flex; align-items: center; gap: .3rem; padding: .28rem .7rem; border-radius: 999px; border: 1px solid var(--umap-line); background: var(--umap-accent-soft); color: var(--umap-accent-ink); font-size: .82rem; font-weight: 650; white-space: nowrap;}
-    .umap-arrow {opacity: .5; font-size: .9rem;}
-
-    /* ---------- Guide: numbered step cards ---------- */
-    .umap-stepcard {display: flex; gap: 1rem; align-items: flex-start; max-width: 900px; margin: .6rem 0; padding: .95rem 1.15rem; border: 1px solid var(--umap-line); border-left: 4px solid var(--umap-accent); border-radius: var(--umap-radius); background: var(--umap-surface);}
-    .umap-stepnum {flex: 0 0 auto; display: flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; margin-top: .1rem; border-radius: 50%; background: var(--umap-accent); color: #fff; font-weight: 700; font-size: 1rem;}
-    .umap-steptitle {font-size: 1.08rem; font-weight: 700; margin-bottom: .25rem;}
-    .umap-stepcard p {margin: .3rem 0; max-width: 72ch; font-size: .96rem;}
-
-    /* ---------- Guide: glossary cards ---------- */
-    .umap-term {height: 100%; margin-bottom: .6rem; padding: .7rem .85rem; border: 1px solid var(--umap-line); border-radius: .7rem; background: var(--umap-surface);}
-    .umap-term-name {font-weight: 700; font-size: .95rem; color: var(--umap-accent-ink);}
-    .umap-term p {margin: .15rem 0 0 0; font-size: .92rem; line-height: 1.55;}
-
-    /* ---------- Sidebar navigation ---------- */
-    [data-testid="stSidebar"] [data-testid="stRadio"] > label {font-weight: 650;}
-    [data-testid="stSidebar"] [data-testid="stRadio"] div[role="radiogroup"] {gap: .4rem;}
-    [data-testid="stSidebar"] [data-testid="stRadio"] div[role="radio"] {display: flex; align-items: center; gap: .4rem; padding: .55rem .7rem; border: 1px solid var(--umap-line); border-radius: .7rem; background: transparent; transition: border-color .15s ease, background .15s ease;}
-    [data-testid="stSidebar"] [data-testid="stRadio"] div[role="radio"]:hover {border-color: var(--umap-accent);}
-    [data-testid="stSidebar"] [data-testid="stRadio"] div[role="radio"][aria-checked="true"] {border-color: var(--umap-accent); background: var(--umap-accent-soft); font-weight: 650;}
-    .umap-sidebar-note {margin-top: .6rem; padding: .6rem .8rem; border: 1px dashed var(--umap-line); border-radius: .7rem; font-size: .84rem; line-height: 1.5; opacity: .9;}
-
-    /* ---------- Controls ---------- */
-    div[data-testid="stButton"] > button, div[data-testid="stDownloadButton"] > button {min-height: 2.65rem; border-radius: .6rem; transition: border-color .15s ease, transform .15s ease;}
-    div[data-testid="stButton"] > button[kind="primary"] {font-weight: 650;}
-    div[data-testid="stButton"] > button:hover, div[data-testid="stDownloadButton"] > button:hover {transform: translateY(-1px);}
-    div[data-testid="stFileUploader"] {border-radius: var(--umap-radius);}
-    div[data-testid="stFileUploader"] section {border-radius: var(--umap-radius);}
-    div[data-testid="stTextArea"] textarea, div[data-testid="stTextInput"] input {border-radius: .55rem;}
-    div[data-testid="stExpander"] {border-color: var(--umap-line); border-radius: var(--umap-radius);}
-    div[data-testid="stExpander"] summary {font-weight: 650;}
-    div[data-testid="stAlert"] {border-radius: var(--umap-radius);}
-    div[data-testid="stDataFrame"] {border: 1px solid rgba(128,128,128,.18); border-radius: .7rem; overflow: hidden;}
-
-    /* ---------- Metrics ---------- */
-    [data-testid="stMetric"] {min-height: 100px; padding: .8rem 1rem; border: 1px solid rgba(128,128,128,.16); border-radius: var(--umap-radius); background: rgba(128,128,128,.06);}
-    [data-testid="stMetricLabel"] {font-weight: 650;}
-
-    /* ---------- Section labels ---------- */
-    .umap-step-label {font-size: .78rem; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; color: var(--umap-accent-ink); margin-bottom: -.1rem;}
-    .umap-step-title {font-size: 1.12rem; font-weight: 750; margin: .15rem 0 .4rem 0;}
-
-    @media (max-width: 700px) {
-      .block-container {padding-top: 1rem; padding-bottom: 2rem;}
-      .umap-subtitle {font-size: .96rem;}
-      .umap-stepcard {flex-direction: column; gap: .5rem;}
-    }
+    .umap-stepcard {display: flex; gap: 1rem; max-width: 75ch; padding: .8rem 0; border-top: 1px solid rgba(128,128,128,.35);}
+    .umap-stepnum, .umap-steptitle, .umap-term-name {font-weight: 700;}
+    .umap-stepcard p, .umap-term p {margin: .25rem 0 0;}
+    .umap-term {margin-bottom: .9rem; max-width: 60ch;}
+    @media (max-width: 700px) {.umap-stepcard {gap: .6rem;}}
     </style>
     """,
     unsafe_allow_html=True,
 )
-st.markdown('<p class="umap-eyebrow">Community mapping workflow · ChatMap → review → uMap</p>', unsafe_allow_html=True)
-st.title("🗺️ uMap Styler")
-st.markdown('<p class="umap-subtitle">Prepare community mapping data, review corrections, and export only records approved for publication.</p>', unsafe_allow_html=True)
-st.markdown(
-    '<div class="umap-flow">'
-    '<span class="umap-chip">1 · Load reports</span><span class="umap-arrow">→</span>'
-    '<span class="umap-chip">2 · Check &amp; correct</span><span class="umap-arrow">→</span>'
-    '<span class="umap-chip">3 · Approve</span><span class="umap-arrow">→</span>'
-    '<span class="umap-chip">4 · Export for uMap</span>'
-    '</div>',
-    unsafe_allow_html=True,
-)
-
-WORKSPACE_ICONS = {
-    "Beginner guide": "🧭",
-    "Review ChatMap reports": "📋",
-    "Prepare map for uMap": "🗺️",
-    "Advanced tools": "🛠️",
-}
 
 with st.sidebar:
-    st.markdown("## Your workflow")
-    st.caption("Choose a step. Start with the guide if this is your first visit.")
-    active_workspace = st.radio(
-        "Choose a workflow",
-        options=["Beginner guide", "Review ChatMap reports", "Prepare map for uMap", "Advanced tools"],
-        index=0,
-        format_func=lambda name: f"{WORKSPACE_ICONS.get(name, '')} {name}".strip(),
-        help="New here? Start with Beginner guide. It explains each step and which file to use.",
-        label_visibility="collapsed",
-    )
+    active_workspace = st.radio("What do you want to do?", WORKSPACES, captions=[
+        "Edit places, add a list, design the pop-up", "Check and correct reports", "Download the approved reports", "How the ChatMap review works"])
     sidebar_records = st.session_state.get("chatmap_review_records") or {}
     if sidebar_records:
         sidebar_approved = sum(1 for rec in sidebar_records.values() if rec.get("status") == "Verified")
-        st.markdown(
-            f'<p class="umap-sidebar-note"><strong>This session:</strong> {len(sidebar_records)} report(s) loaded · '
-            f'{sidebar_approved} approved for the map.</p>',
-            unsafe_allow_html=True,
-        )
-    st.divider()
-    st.caption("**Publishing rule**")
-    st.caption("Only verified, conflict-free records are included in the ChatMap export.")
-    st.caption("Publishing to uMap remains a manual step; nothing is auto-published.")
+        st.caption(f"ChatMap: {len(sidebar_records)} reports loaded, {sidebar_approved} approved for the map.")
+    if active_workspace != WORKSPACES[0]:
+        st.caption("Only verified, conflict-free records are included in the ChatMap export. You import the file into uMap yourself; nothing is auto-published.")
 
 
 def render_guide_step(step_number, title, paragraphs):
@@ -165,595 +65,220 @@ def render_term_cards(items):
             )
 
 
-# --------------------------
-# --- IMPROVED Helper functions -----
-# --------------------------
+def keep(features, note=None):
+    """Saves a finished step. A new number makes the table start from these values."""
+    st.session_state.places = features
+    st.session_state.version = st.session_state.get("version", 0) + 1
+    st.session_state.note = note
+    st.rerun()
 
-def read_csv_with_fallback(file_buffer):
-    try:
-        file_buffer.seek(0)
-        df = pd.read_csv(file_buffer, encoding='utf-8', dtype=str, keep_default_na=False)
-        st.success("✅ CSV dibaca dengan encoding: UTF-8")
-        return df
-    except UnicodeDecodeError:
-        st.warning("❌ UTF-8 gagal, mencoba Latin-1...")
-    try:
-        file_buffer.seek(0)
-        df = pd.read_csv(file_buffer, encoding='latin-1', dtype=str, keep_default_na=False)
-        st.success("✅ CSV dibaca dengan encoding: Latin-1")
-        return df
-    except UnicodeDecodeError:
-        st.warning("❌ Latin-1 gagal, mencoba CP1252...")
-    try:
-        file_buffer.seek(0)
-        df = pd.read_csv(file_buffer, encoding='cp1252', dtype=str, keep_default_na=False)
-        st.success("✅ CSV dibaca dengan encoding: CP1252")
-        return df
-    except Exception as e:
-        st.error(f"❌ Semua encoding gagal: {e}")
-        return None
 
-def read_xlsx_with_fallback(file_buffer):
-    try:
-        file_buffer.seek(0)
-        df = pd.read_excel(file_buffer, dtype=str, keep_default_na=False)
-        st.success("✅ XLSX berhasil dibaca")
-        return df
-    except Exception as e:
-        st.error(f"❌ Gagal membaca XLSX: {e}")
-        return None
-
-def geojson_to_dataframe(geojson: Dict[str, Any]) -> pd.DataFrame:
-    features = geojson.get("features", [])
-    rows = []
-    for i, feat in enumerate(features):
-        props = feat.get("properties", {}) or {}
-        geom = feat.get("geometry", None)
-        fid = feat.get("id", f"feature_{i}")
-        
-        row = {"_feature_id": fid, "geometry_json": json.dumps(geom) if geom else ""}
-        
-        for k, v in props.items():
-            row[k] = v
-            
-        rows.append(row)
-    
-    if not rows:
-        return pd.DataFrame()
-        
-    df = pd.DataFrame(rows)
-    cols = ["_feature_id", "geometry_json"] + [c for c in df.columns if c not in ("_feature_id", "geometry_json")]
-    return df[cols]
-
-def dataframe_to_geojson(df: pd.DataFrame) -> Dict[str, Any]:
-    features = []
-    for _, row in df.iterrows():
-        geom_json = row.get("geometry_json", "")
+def open_files():
+    """The places from the chosen files. Reads them again only when the files change."""
+    uploads = st.file_uploader("Map from uMap (.umap or .geojson), or a table with coordinates (.csv or .xlsx)", type=["geojson", "json", "umap", "csv", "xlsx"], accept_multiple_files=True,
+                               help="Several files become one layer.")
+    if not uploads and not st.session_state.get("example"):
+        st.markdown("1. In uMap, open the map, select **Share and download**, then **full backup**. The file has all layers, and you choose one here.\n"
+                    "2. Choose the file here. Edit the places, add a list from Excel if you have one, and design the pop-up.\n"
+                    "3. Download the new file and import it into uMap.")
+        if st.button("Try it with three example places"):
+            st.session_state.example = True
+            st.rerun()
+        return False
+    if uploads:
+        st.session_state.example = False
+    files = [(u.name, u.getvalue()) for u in uploads] or [("example.geojson", EXAMPLE)]
+    only = {}
+    for number, (name, data) in enumerate(files):
+        inside = layer.layers_in(name, data)
+        if inside:
+            only[number] = st.selectbox(f"Layer in {name}", list(inside), format_func=lambda n, inside=inside: f"{n} ({inside[n]} places)", key=f"layer{number}{name}",
+                                        help="You change one layer at a time, so the layers of your map stay separate. Download your result before you choose another layer.")
+    chosen = hashlib.sha256(b"".join(name.encode() + data for name, data in files) + repr(only).encode()).hexdigest()
+    if st.session_state.get("chosen") != chosen:
         try:
-            geom = json.loads(geom_json) if pd.notna(geom_json) and geom_json and geom_json.strip() else None
-        except:
-            geom = None
-            
-        props = {}
-        for col in df.columns:
-            if col not in ("geometry_json", "_feature_id"):
-                value = row[col]
-                if pd.notna(value) and value != "":
-                    props[col] = value
-        
-        features.append({
-            "type": "Feature",
-            "properties": props,
-            "geometry": geom,
-            "id": row.get("_feature_id")
-        })
-    
-    return {"type": "FeatureCollection", "features": features}
+            places = layer.combine([layer.read_layer(name, data, only.get(i)) for i, (name, data) in enumerate(files)])
+        except ValueError as error:
+            st.error(str(error))
+            return False
+        if not places:
+            st.error("There are no places in this layer." if only else "There are no places in this file.")
+            return False
+        st.session_state.chosen, st.session_state.original = chosen, places
+        st.session_state.joined = None
+        keep(places)
+    return True
 
-def combine_geojson_files(geojson_files: List[Dict[str, Any]]) -> Dict[str, Any]:
-    all_features = []
-    feature_ids = set()
-    for geojson_obj in geojson_files:
-        for feature in geojson_obj.get("features", []):
-            original_id = feature.get("id")
-            if original_id and original_id in feature_ids:
-                counter = 1
-                new_id = f"{original_id}_{counter}"
-                while new_id in feature_ids:
-                    counter += 1
-                    new_id = f"{original_id}_{counter}"
-                feature["id"] = new_id
-                st.warning(f"⚠️ Duplicate ID '{original_id}' renamed to '{new_id}'")
-            if feature.get("id"):
-                feature_ids.add(feature["id"])
-            all_features.append(feature)
-    return {"type":"FeatureCollection","features":all_features}
 
-def clean_dataframe(df):
-    if df is None:
-        return None
-        
-    df = df.copy()
-    df = df.replace(['', 'NaN', 'NaT', 'None', 'nan', 'N/A'], None)
-    df = df.fillna('')
-    
-    for col in df.columns:
-        df[col] = df[col].astype(str)
-        
-    return df
-
-def join_attributes(main_df, add_df, join_key):
-    if main_df is None or add_df is None:
-        return None
-        
-    main_df = clean_dataframe(main_df)
-    add_df = clean_dataframe(add_df)
-    
-    if join_key not in main_df.columns:
-        st.error(f"❌ Key '{join_key}' tidak ditemukan di file utama. Kolom yang tersedia: {list(main_df.columns)}")
-        return None
-        
-    if join_key not in add_df.columns:
-        st.error(f"❌ Key '{join_key}' tidak ditemukan di file tambahan. Kolom yang tersedia: {list(add_df.columns)}")
-        return None
-    
-    main_df[join_key] = main_df[join_key].astype(str).str.strip()
-    add_df[join_key] = add_df[join_key].astype(str).str.strip()
-    
-    joined = pd.merge(main_df, add_df, on=join_key, how="left", suffixes=('', '_add'))
-    
-    for col in joined.columns:
-        if col.endswith('_add'):
-            original_col = col[:-4]
-            if original_col in joined.columns:
-                joined = joined.drop(columns=[col])
-    
-    st.success(f"✅ Join berhasil! {len(main_df)} records digabung dengan {len(add_df)} records")
-    return joined
-
-# --------------------------
-# --- STEP D: BULK HTML STYLING FOR PIPE-SEPARATED DATA
-# --------------------------
-
-def create_universal_html(fields, style_type="default"):
-    styles = {
-        "road": {"background": "#e8f4fd", "border": "2px solid #b8daff"},
-        "poi": {"background": "#e8f4fd", "border": "2px solid #b8daff"},
-        "default": {"background": "#e8f4fd", "border": "2px solid #b8daff"}
-    }
-    
-    style = styles.get(style_type, styles["default"])
-    
-    fields_html = ""
-    for field_name, field_value in fields.items():
-        if field_value and str(field_value).strip():
-            safe_name = html_lib.escape(str(field_name), quote=True)
-            safe_value = html_lib.escape(str(field_value), quote=True)
-            fields_html += f'''
-  <div style="display: flex; align-items: start; margin-bottom: 8px;">
-  <div style="min-width: 160px; font-weight: bold; color: #2c3e50;">{safe_name}</div>
-  <div style="flex: 1;">: {safe_value}</div>
-  </div>
-'''
-    
-    html_template = f'''
-<div style="font-family: Arial, sans-serif; background: {style['background']}; border: {style['border']}; border-radius: 8px; padding: 15px; margin-bottom: 20px;">
-<div style="display: grid; gap: 8px;">
-{fields_html}
-</div>
-</div>
-'''
-    return html_template.strip()
-
-def standardize_indonesian(text):
-    if not text or pd.isna(text):
-        return ""
-        
-    text = str(text)
-    replacements = {
-        r'\bbisa di lalu\b': 'Dapat dilalui',
-        r'\bdi lalu\b': 'dilalui',
-        r'\bdi pakai\b': 'dipakai',
-        r'\bdi jadikan\b': 'dijadikan',
-        r'\bdi rencanakan\b': 'direncanakan',
-        r'\bdi pake\b': 'dipakai',
-        r'\bhelp\b': 'helip',
-        r'\b(\d)\s*m\b': r'\1 m',
-        r'\b(\d)\s*are\b': r'\1 are',
-        r'\+\-\s*': '±',
-        r'^\s*jalur\s*': '',
-    }
-    
-    for pattern, replacement in replacements.items():
-        text = re.sub(pattern, replacement, text, flags=re.IGNORECASE)
-    
-    return text.strip()
-
-def extract_fields_from_pipe(text):
-    fields = {}
-    
-    if not text or pd.isna(text):
-        return fields
-        
-    text = str(text)
-    parts = [part.strip() for part in text.split('|') if part.strip()]
-    
-    for part in parts:
-        if ':' in part:
-            field_parts = part.split(':', 1)
-            field_name = field_parts[0].strip()
-            field_value = field_parts[1].strip() if len(field_parts) > 1 else ""
-            
-            field_name = field_name.replace('Nama PO', 'Nama Fasilitas')
-            field_name = field_name.replace('Kontak person', 'Kontak Person')
-            
-            if field_value:
-                fields[field_name] = standardize_indonesian(field_value)
-        else:
-            if 'Informasi' not in fields:
-                fields['Informasi'] = standardize_indonesian(part)
+def edit_places():
+    """The table. Returns the places with all edits so far."""
+    places, version = st.session_state.places, st.session_state.version
+    table = layer.to_table(places)
+    st.header("1. Edit the places")
+    if st.session_state.get("note"):
+        st.success(st.session_state.note)
+    st.write(f"{len(places)} places. Select a cell to change it. An empty cell removes the value.")
+    edited = st.data_editor(table, key=f"table{version}", width="stretch", num_rows="fixed", height=min(420, 38 + 35 * len(table)))
+    try:
+        places, changed = layer.apply_table(places, edited)
+    except (KeyError, TypeError):
+        st.error("This table doesn’t fit the places. Select **Undo all changes** and try again.")
+        changed = 0
+    for column in layer.pipe_columns(places):
+        if st.button(f"Split “{column}” into columns", help="For text such as “Name: Temple | Capacity: 200”. The original text stays."):
+            keep(layer.split_pipes(places, column), f"The parts of “{column}” are columns now.")
+    with st.expander("Add a column, use Excel, or undo"):
+        name, add = st.columns([3, 1], vertical_alignment="bottom")
+        new = name.text_input("Name of the new column", key=f"new{version}").strip()
+        if add.button("Add column", disabled=not new, width="stretch"):
+            if new in table:
+                st.warning(f"There is already a column “{new}”.")
             else:
-                fields['Informasi'] += f", {standardize_indonesian(part)}"
-    
-    return fields
-
-def process_pipe_separated_data(text):
-    if not text or pd.isna(text):
-        return ""
-        
-    fields = extract_fields_from_pipe(text)
-    
-    if not fields:
-        return "<div style='padding: 10px; background: #f8f9fa; border: 1px solid #dee2e6; border-radius: 4px;'>No data to display</div>"
-    
-    return create_universal_html(fields, "poi")
-
-def bulk_apply_html_styling(df, columns_to_style):
-    if df is None or df.empty:
-        return df
-        
-    df_styled = df.copy()
-    
-    for col in columns_to_style:
-        if col in df_styled.columns:
-            new_col_name = f"{col}_styled"
-            df_styled[new_col_name] = df_styled[col].apply(process_pipe_separated_data)
-            st.write(f"✅ Styled column: {col} → {new_col_name} ({len(df_styled)} cells processed)")
-    
-    return df_styled
-
-# --------------------------
-if active_workspace == "Advanced tools":
-    # --- STEP 0: Combine GeoJSON
-    # --------------------------
-    st.header("🔄 Step 0 — Combine Multiple GeoJSON Files")
-    multi_geojson_files = st.file_uploader(
-        "Upload multiple GeoJSON files", 
-        type=["geojson", "json"], 
-        key="multi_geo",
-        accept_multiple_files=True
-    )
-    if multi_geojson_files and len(multi_geojson_files) > 1:
-        geojson_objects = []
-        valid_files = True
-        for uploaded_file in multi_geojson_files:
+                places = copy.deepcopy(places)
+                # A column exists as soon as one place has it. An empty text shows it without a value.
+                places[0].setdefault("properties", {})[new] = ""
+                keep(places)
+        st.download_button("Download the table for Excel", layer.excel_of(places), "places.xlsx", help="Don’t change the column _row. It connects each line with its place.")
+        back = st.file_uploader("Bring the Excel file back", type=["xlsx", "csv"], key=f"back{version}")
+        if back and st.button("Use this file"):
             try:
-                geojson_obj = json.load(uploaded_file)
-                if geojson_obj.get("type") == "FeatureCollection":
-                    geojson_objects.append(geojson_obj)
-                else:
-                    st.error(f"❌ File {uploaded_file.name} bukan FeatureCollection")
-                    valid_files = False
-            except Exception as e:
-                st.error(f"❌ File {uploaded_file.name} error: {e}")
-                valid_files = False
-        if valid_files and geojson_objects:
-            combined_geojson = combine_geojson_files(geojson_objects)
-            st.success(f"✅ Combined {len(geojson_objects)} files ({len(combined_geojson['features'])} features)")
-            st.session_state.combined_geojson = combined_geojson
-    
-    # --------------------------
-    # --- STEP A: GeoJSON → CSV
-    # --------------------------
-    st.header("📥 Step A — Convert GeoJSON → CSV")
-    col1, col2 = st.columns([1,1])
-    with col1:
-        uploaded_geojson = st.file_uploader("Upload GeoJSON", type=["geojson", "json"], key="upload_geo")
-        paste_geo_text = st.text_area("Atau paste GeoJSON di sini (optional)", height=120)
-    with col2:
-        st.write("Upload GeoJSON asli → CSV untuk bulk edit")
-    
-    geojson_obj = None
-    if 'combined_geojson' in st.session_state:
-        geojson_obj = st.session_state.combined_geojson
-    elif uploaded_geojson is not None:
-        try: 
-            geojson_obj = json.load(uploaded_geojson)
-            st.success("✅ GeoJSON berhasil dimuat")
-        except Exception as e: 
-            st.error(f"❌ Gagal parse GeoJSON: {e}")
-    elif paste_geo_text.strip() != "":
-        try: 
-            geojson_obj = json.loads(paste_geo_text)
-            st.success("✅ GeoJSON dari teks berhasil dimuat")
-        except Exception as e: 
-            st.error(f"❌ Gagal parse GeoJSON dari teks: {e}")
-    
-    if geojson_obj:
-        df_out = geojson_to_dataframe(geojson_obj)
-        if not df_out.empty:
-            st.dataframe(df_out.head(10))
-            csv_buffer = io.StringIO()
-            df_out.to_csv(csv_buffer, index=False, encoding='utf-8')
-            st.download_button("💾 Download CSV untuk diedit", csv_buffer.getvalue().encode("utf-8"), "export_properties.csv", "text/csv")
-        else:
-            st.warning("⚠️ GeoJSON tidak mengandung features atau kosong")
-    
-    # --------------------------
-    # --- STEP B: CSV → Merge → GeoJSON
-    # --------------------------
-    st.markdown("---")
-    st.header("📤 Step B — Upload CSV hasil edit → Merge → Download GeoJSON")
-    edited_csv = st.file_uploader("Upload CSV hasil edit (Step A)", type=["csv"], key="upload_csv")
-    if edited_csv:
-        df_edited = read_csv_with_fallback(edited_csv)
-        if df_edited is not None:
-            df_edited = df_edited.replace(['','NaN','NaT','None'], None)
-            geo_out = dataframe_to_geojson(df_edited)
-            st.download_button("💾 Download merged GeoJSON", json.dumps(geo_out, indent=2, ensure_ascii=False).encode("utf-8"), "merged.geojson", "application/json")
-    
-    # --------------------------
-    # --- STEP C: IMPROVED Stand-alone Join Attributes
-    # --------------------------
-    st.markdown("---")
-    st.header("🧩 Step C — Stand-alone Join Attributes")
-    
-    col1, col2 = st.columns(2)
-    with col1:
-        st.subheader("File Utama")
-        main_file = st.file_uploader("Upload MAIN file", type=["csv","xlsx","geojson","json"], key="main_file")
-    with col2:
-        st.subheader("File Tambahan") 
-        add_file = st.file_uploader("Upload ADDITIONAL file", type=["csv","xlsx","geojson","json"], key="add_file")
-    
-    join_key_options = ["id", "_feature_id", "name", "ID", "Id"]
-    join_key_c = st.selectbox("Pilih kolom untuk join:", options=join_key_options, index=0, key="join_key_c")
-    custom_join_key = st.text_input("Atau masukkan nama kolom manual:", key="custom_join_key")
-    final_join_key = custom_join_key if custom_join_key else join_key_c
-    
-    if 'df_joined_c' not in st.session_state:
-        st.session_state.df_joined_c = None
-    
-    if st.button("🔗 Join Attributes (Step C)", type="primary", key="join_button_improved"):
-        if not main_file or not add_file:
-            st.error("❌ Both files must be uploaded")
-        else:
-            try:
-                main_df = None
-                if main_file.name.lower().endswith(".csv"):
-                    main_df = read_csv_with_fallback(main_file)
-                elif main_file.name.lower().endswith(".xlsx"):
-                    main_df = read_xlsx_with_fallback(main_file)
-                else:
-                    main_geo = json.load(main_file)
-                    main_df = geojson_to_dataframe(main_geo)
-    
-                add_df = None
-                if add_file.name.lower().endswith(".csv"):
-                    add_df = read_csv_with_fallback(add_file)
-                elif add_file.name.lower().endswith(".xlsx"):
-                    add_df = read_xlsx_with_fallback(add_file)
-                else:
-                    add_geo = json.load(add_file)
-                    add_df = geojson_to_dataframe(add_geo)
-    
-                if main_df is None or main_df.empty:
-                    st.error("❌ File utama tidak dapat dibaca atau kosong")
-                elif add_df is None or add_df.empty:
-                    st.error("❌ File tambahan tidak dapat dibaca atau kosong")
-                else:
-                    st.write(f"✅ File utama: {len(main_df)} records")
-                    st.write(f"✅ File tambahan: {len(add_df)} records")
-                    
-                    df_joined_c = join_attributes(main_df, add_df, final_join_key)
-                    
-                    if df_joined_c is not None:
-                        st.session_state.df_joined_c = df_joined_c
-                        st.subheader("📋 Hasil Join")
-                        st.dataframe(df_joined_c.head(10))
-                        
-                        csv_buffer_c = io.StringIO()
-                        df_joined_c.to_csv(csv_buffer_c, index=False, encoding='utf-8')
-                        st.download_button(
-                            "💾 Download CSV after join", 
-                            csv_buffer_c.getvalue().encode("utf-8"), 
-                            "joined_attributes_stepC.csv", 
-                            "text/csv"
-                        )
-    
-            except Exception as e:
-                st.error(f"❌ Failed to join attributes: {e}")
-    
-    # --------------------------
-    # --- STEP D: BULK HTML STYLING FOR PIPE-SEPARATED DATA
-    # --------------------------
-    st.markdown("---")
-    st.header("🎨 Step D — Bulk HTML Styling for Pipe-Separated Data")
-    
-    st.info("Bulk styling untuk data pipe-separated: Upload CSV, pilih kolom, setiap cell akan di-styling otomatis")
-    
-    # Pilih sumber data
-    st.subheader("📁 Pilih Sumber Data")
-    
-    data_source = st.radio(
-        "Pilih sumber data:",
-        ["Gunakan data dari Step C", "Upload CSV baru"],
-        index=0
-    )
-    
-    current_df = None
-    
-    if data_source == "Gunakan data dari Step C":
-        if 'df_joined_c' in st.session_state and st.session_state.df_joined_c is not None:
-            current_df = st.session_state.df_joined_c
-            st.success(f"✅ Menggunakan data dari Step C ({len(current_df)} records)")
-        else:
-            st.warning("⚠️ Tidak ada data dari Step C. Silakan upload CSV baru.")
-            data_source = "Upload CSV baru"
-    
-    if data_source == "Upload CSV baru" or current_df is None:
-        uploaded_csv = st.file_uploader("Upload CSV file untuk styling", type=["csv"], key="html_styling_csv")
-        if uploaded_csv:
-            current_df = read_csv_with_fallback(uploaded_csv)
-            if current_df is not None:
-                st.success(f"✅ CSV berhasil dimuat ({len(current_df)} records)")
-    
-    # Process styling jika ada data
-    if current_df is not None:
-        st.subheader("🎯 Pilih Kolom untuk Styling")
-        
-        st.write("**Preview Data:**")
-        st.dataframe(current_df.head(5))
-        
-        # Get text columns
-        text_columns = [col for col in current_df.columns 
-                       if col not in ['_feature_id', 'geometry_json', 'geometry'] 
-                       and current_df[col].dtype == 'object']
-        
-        if text_columns:
-            selected_columns = st.multiselect(
-                "Pilih kolom yang berisi data pipe-separated:",
-                options=text_columns,
-                help="Pilih kolom dengan format: Field1: Value1 | Field2: Value2 | ..."
-            )
-            
-            if selected_columns:
-                st.write(f"Selected {len(selected_columns)} columns for styling")
-                
-                # Preview
-                st.subheader("👁️ Preview Sebelum & Sesudah Styling")
-                
-                preview_row = st.slider("Pilih baris untuk preview:", 0, min(5, len(current_df)-1), 0)
-                
-                for col in selected_columns[:2]:
-                    st.write(f"**Kolom:** `{col}`")
-                    
-                    col1, col2 = st.columns(2)
-                    
-                    with col1:
-                        original_value = current_df.iloc[preview_row][col]
-                        st.text_area(
-                            "Data Asli:", 
-                            value=original_value, 
-                            height=100, 
-                            key=f"orig_{col}_{preview_row}"
-                        )
-                    
-                    with col2:
-                        html_output = process_pipe_separated_data(current_df.iloc[preview_row][col])
-                        if html_output:
-                            st.components.v1.html(html_output, height=200, scrolling=True)
-                            with st.expander("Lihat HTML Code"):
-                                st.code(html_output, language='html')
-                        else:
-                            st.info("Tidak ada data untuk di-styling")
-                
-                # Bulk processing
-                if st.button("🚀 APPLY BULK HTML STYLING", type="primary"):
-                    with st.spinner(f"Memproses {len(current_df)} records..."):
-                        df_styled = bulk_apply_html_styling(current_df, selected_columns)
-                        
-                        if df_styled is not None:
-                            st.session_state.df_styled_final = df_styled
-                            st.success(f"✅ Berhasil memproses {len(current_df)} records!")
-                            
-                            # Show results
-                            st.subheader("📊 Hasil Styling")
-                            
-                            # Show comparison
-                            comparison_cols = []
-                            for col in selected_columns[:3]:
-                                comparison_cols.extend([col, f"{col}_styled"])
-                            
-                            if comparison_cols:
-                                st.dataframe(df_styled[comparison_cols].head(5))
-                            
-                            # Download options
-                            st.subheader("💾 Download Hasil")
-                            
-                            col1, col2, col3 = st.columns(3)
-                            
-                            with col1:
-                                csv_full = io.StringIO()
-                                df_styled.to_csv(csv_full, index=False, encoding='utf-8')
-                                st.download_button(
-                                    "📥 Download Full CSV", 
-                                    csv_full.getvalue().encode("utf-8"), 
-                                    "styled_data_full.csv", 
-                                    "text/csv"
-                                )
-                            
-                            with col2:
-                                styled_cols = [col for col in df_styled.columns if col.endswith('_styled')]
-                                original_ids = [col for col in ['_feature_id', 'id'] if col in df_styled.columns]
-                                
-                                if styled_cols:
-                                    df_only_styled = df_styled[original_ids + styled_cols]
-                                    csv_styled = io.StringIO()
-                                    df_only_styled.to_csv(csv_styled, index=False, encoding='utf-8')
-                                    st.download_button(
-                                        "🎨 Download Styled Columns Only", 
-                                        csv_styled.getvalue().encode("utf-8"), 
-                                        "only_styled_columns.csv", 
-                                        "text/csv"
-                                    )
-                            
-                            with col3:
-                                if '_feature_id' in df_styled.columns and 'geometry_json' in df_styled.columns:
-                                    geojson_output = dataframe_to_geojson(df_styled)
-                                    geo_str = json.dumps(geojson_output, indent=2, ensure_ascii=False)
-                                    st.download_button(
-                                        "🗺️ Download as GeoJSON", 
-                                        geo_str.encode("utf-8"), 
-                                        "styled_data.geojson", 
-                                        "application/json"
-                                    )
-        else:
-            st.warning("⚠️ Tidak ditemukan kolom teks untuk di-styling")
-    
-    # Quick HTML converter
-    st.markdown("---")
-    st.header("🔧 Quick HTML Converter")
-    
-    test_input = st.text_area(
-        "Test konversi data pipe-separated ke HTML:",
-        value="Nama Fasilitas: Kantor Perbekel Desa Pidpid | Kecamatan: Abang | Desa: Pidpid | Banjar: Pidpid Kelod | Jenis Fasum: Wantilan | Daya Tampung: 300 orang | Fasilitas Pendukung: toilet, listrik, sumber air, dapur umum",
-        height=150
-    )
-    
-    if st.button("🔄 Convert to HTML"):
-        if test_input.strip():
-            html_result = process_pipe_separated_data(test_input)
-            st.components.v1.html(html_result, height=400, scrolling=True)
-            with st.expander("Lihat HTML Code"):
-                st.code(html_result, language='html')
-        else:
-            st.warning("Masukkan data terlebih dahulu")
-    
-    st.markdown("---")
-    st.write("**✨ Complete GeoJSON ↔ CSV Editor with Bulk HTML Styling**")
-    
-    
-    # --------------------------
-    
+                places, count = layer.apply_table(places, layer.table_from_excel(back.name, back.getvalue()))
+                keep(places, f"{values(count)}.")
+            except ValueError as error:
+                st.error(str(error))
+        if st.button("Undo all changes"):
+            st.session_state.joined = None
+            keep(st.session_state.original)
+    if changed:
+        st.caption(f"{values(changed)} in the table.")
+    return places
 
-# ChatMap → reviewed uMap publishing workflow
-# --------------------------
-import copy
-import hashlib
+
+def values(count):
+    return f"{count} value{'' if count == 1 else 's'} changed"
+
+
+def names_of(items, limit=8):
+    return ", ".join(items[:limit]) + (f" and {len(items) - limit} more" if len(items) > limit else "")
+
+
+def add_list(places):
+    st.header("2. Add a list")
+    st.write("Optional. For example an Excel list with the capacity of each assembly point.")
+    result = st.session_state.get("joined")
+    if result:
+        st.success(f"{result['matched']} of {len(places)} places found in the list.")
+        for key, text in (("missing", "Not in the list: "), ("unused", "In the list, but not on the map: "), ("twice", "More than once in the list, the first line was used: ")):
+            if result[key]:
+                st.warning(text + names_of(result[key]))
+        if result["kept"]:
+            st.info(f"{result['kept']} values were different in the list. The map kept its own.")
+    upload = st.file_uploader("List (.csv or .xlsx)", type=["csv", "xlsx"], key=f"list{st.session_state.version}")
+    if not upload:
+        return
+    try:
+        table = layer.read_table(upload.name, upload.getvalue())
+    except Exception:
+        st.error("This list could not be read. Save it as .xlsx or .csv and try again.")
+        return
+    own = list(layer.to_table(places).columns)
+    other = [str(c) for c in table.columns]
+    table.columns = other
+    if not own or not other:
+        st.error("There is no column to compare.")
+        return
+    same = next((c for c in own if c.casefold() in [o.casefold() for o in other]), own[0])
+    left, right = st.columns(2)
+    key = left.selectbox("Column on the map", own, index=own.index(same))
+    match = right.selectbox("The same thing in the list", other, index=next((i for i, o in enumerate(other) if o.casefold() == key.casefold()), 0))
+    replace = st.checkbox("Replace values that the map already has")
+    st.caption("Capitals and extra spaces don’t matter. No place is added or removed.")
+    if st.button("Add the list", type="primary"):
+        places, st.session_state.joined = layer.join(places, table, key, match, replace)
+        keep(places)
+
+
+def design_popup(places):
+    """Asks what the pop-up shows, next to the pop-up of a real place."""
+    st.header("3. Design the pop-up")
+    table = layer.to_table(places)
+    columns = list(table.columns)
+    if not columns:
+        st.info("The places have no values yet. Add a column above.")
+        return None
+    left, right = st.columns(2, gap="large")
+    with left:
+        title = st.selectbox("Title", columns, index=columns.index("name") if "name" in columns else 0)
+        web = [c for c in columns if table[c].str.match(r"https?://").any()]
+        picture = next((i for i, c in enumerate(web, 1) if re.search(r"photo|foto|image|gambar|picture", c, re.I)), 0)
+        photo = st.selectbox("Photo", [None, *web], index=picture, format_func=lambda c: c or "No photo", help="A column with web addresses of pictures.") if web else None
+        choices = [c for c in columns if c not in (title, photo)]
+        fields = st.multiselect("Fields, in this order", choices, default=[c for c in choices if c != "description"][:6])
+        labels = {}
+        with st.expander("Change the labels"):
+            for field in fields:
+                labels[field] = st.text_input(field, field, key=f"label_{field}")
+    with right:
+        shown = st.selectbox("Pop-up of", range(len(places)), format_func=lambda i: table.iloc[i][title] or f"Place {i + 1}")
+        with st.container(border=True):
+            properties = places[shown].get("properties") or {}
+            st.markdown(f"#### {table.iloc[shown][title]}")
+            if photo and table.iloc[shown][photo]:
+                st.markdown(f"![Photo]({table.iloc[shown][photo]})")
+            text = layer.describe(properties, fields, None, labels)
+            st.markdown(text.replace("\n", "  \n") or "Nothing to show for this place.")
+    return title, fields, photo, labels, int((table[fields] == "").any(axis=1).sum()) if fields else 0
+
+
+def download_layer(places, design):
+    st.header("4. Download")
+    lost = layer.without_place(places)
+    if lost:
+        st.warning(f"{len(lost)} of {len(places)} places have no position and will not show on the map: numbers {names_of([str(n) for n in lost])}.")
+    if not design:
+        st.download_button("Download the layer for uMap", layer.geojson_of(places), "layer_for_umap.geojson", "application/geo+json", type="primary")
+        return
+    title, fields, photo, labels, incomplete = design
+    ways = ["Write the text into each place", "One template for the whole layer"]
+    way = st.radio("How should uMap make the pop-up?", ways, index=0 if incomplete else 1, captions=[
+        "Leaves empty fields out. Works without any setting in uMap. Later changes in uMap don’t reach the pop-up.",
+        "Follows later changes in uMap. Paste the template once. An empty field still shows its label."])
+    if incomplete:
+        st.write(f"{incomplete} of {len(places)} places have an empty field.")
+    if way == ways[0]:
+        result = layer.write_descriptions(places, title, fields, photo, labels)
+        st.caption("This fills the columns name and description, which uMap shows in its standard pop-up.")
+    else:
+        result, renamed = layer.rename_unusable(places, [title, *fields, *([photo] if photo else [])])
+        new = lambda c: renamed.get(c, c)
+        if renamed:
+            st.info("uMap can’t use these names in a template, so they changed: " + ", ".join(f"“{a}” is now “{b}”" for a, b in renamed.items()) + ".")
+        text = layer.template(new(title), [new(f) for f in fields], new(photo) if photo else None, {new(f): labels.get(f) or f for f in fields})
+    st.download_button("Download the layer for uMap", layer.geojson_of(result), "layer_for_umap.geojson", "application/geo+json", type="primary")
+    if way == ways[1]:
+        st.write("Copy this template:")
+        st.code(text, language=None)
+    st.markdown("**In uMap**\n\n1. Edit the map and select **Import data**. Choose the file and the layer. To replace the old places, select **Replace layer content**.\n"
+                + ("2. Open the settings of the layer, then **Interaction options**. Paste the template into **Popup content template**.\n" if way == ways[1] else "")
+                + ("3" if way == ways[1] else "2") + ". Open a few pop-ups, then save the map.")
+
+
+if active_workspace == "Prepare a map layer":
+    st.title("Prepare a layer for uMap")
+    st.write("Edit your places as a table, add a list from Excel, and design the pop-up.")
+    if open_files():
+        current = edit_places()
+        add_list(current)
+        download_layer(current, design_popup(current))
+    st.write("Your files are processed on the server that runs this app and are not saved. Names, phone numbers and photos become public when you publish the map.")
+else:
+    st.title({"Review ChatMap reports": "Review ChatMap reports", "Prepare map for uMap": "Approved ChatMap reports"}.get(active_workspace, "How the ChatMap review works"))
+
+# ChatMap review
 
 REVIEW_STATUSES = ("New", "Needs correction", "Verified", "Rejected")
 _REVIEW_KEYS = {"_review_id", "_review_status", "_review_notes", "_source_fingerprint", "_source_snapshot", "_reviewed_properties"}
+
 
 def _canonical_json(value):
     return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str)
@@ -1176,8 +701,8 @@ def _parse_chatmap_geojson(upload):
         raise ValueError("ChatMap download must be a GeoJSON FeatureCollection.")
     return data
 
-if active_workspace == "Beginner guide":
-    st.header("Welcome — Start here")
+if active_workspace == "ChatMap guide":
+    st.header("Start here")
     st.write("Use this tool to check reports from ChatMap before adding them to your community map. Follow the steps in order. You do not need to understand technical terms.")
     st.subheader("Before you begin")
     st.markdown("""
@@ -1195,13 +720,13 @@ if active_workspace == "Beginner guide":
         "Do not guess. If you are unsure, add a note and do not approve the report. If a warning says the report has changed, check the new information before approving it.",
     ])
     render_guide_step(3, "Prepare the map file", [
-        "Open <strong>Prepare your map</strong>. This page shows how many reports are approved and ready. Download <strong>approved reports for uMap</strong>. Only approved reports without unresolved warnings are included.",
+        "Open <strong>Prepare map for uMap</strong>. This page shows how many reports are approved and ready. Download <strong>approved reports for uMap</strong>. Only approved reports without unresolved warnings are included.",
     ])
     render_guide_step(4, "Add the file to uMap", [
         "Open your uMap map and enter edit mode. Choose <strong>Import data</strong>, select the approved reports file you downloaded, check that the points or areas and details look right, then save the map.",
     ])
     render_guide_step(5, "Save your progress for next time", [
-        "On <strong>Prepare your map</strong>, download <strong>saved review progress</strong> and keep it somewhere safe. Next time, upload it in <strong>Review ChatMap reports</strong> before loading the newest ChatMap file.",
+        "On <strong>Prepare map for uMap</strong>, download <strong>saved review progress</strong> and keep it somewhere safe. Next time, upload it in <strong>Review ChatMap reports</strong> before loading the newest ChatMap file.",
     ])
     st.warning("This tool does not update uMap by itself. You choose what to approve, import the approved file, check the result, and save the map.")
     st.subheader("What do these words mean?")
@@ -1215,12 +740,9 @@ if active_workspace == "Beginner guide":
     ])
 
 if active_workspace in ("Review ChatMap reports", "Prepare map for uMap"):
-    st.markdown("---")
     if active_workspace == "Review ChatMap reports":
-        st.header("Review ChatMap reports")
-        st.write("Load reports, check and correct their details, and save your decisions. When finished, open **Prepare your map**.")
+        st.write("Load reports, check and correct their details, and save your decisions. When finished, open **Prepare map for uMap**.")
     else:
-        st.header("Prepare map for uMap")
         st.caption("Download only approved reports, then import the file into your uMap map yourself.")
     
     
@@ -1228,7 +750,7 @@ if active_workspace in ("Review ChatMap reports", "Prepare map for uMap"):
         st.session_state.chatmap_review_records = {}
     
     if active_workspace == "Review ChatMap reports":
-        with st.expander("Step 1 — Load saved review progress (only if you have used this tool before)", expanded=not bool(st.session_state.chatmap_review_records)):
+        with st.expander("Step 1: Load saved review progress (only if you have used this tool before)", expanded=not bool(st.session_state.chatmap_review_records)):
             ledger_upload = st.file_uploader("Choose your saved review progress file (optional)", type=["json"], key="chatmap_ledger_upload")
             if ledger_upload and st.button("Load my saved progress", key="restore_chatmap_ledger"):
                 try:
@@ -1238,7 +760,7 @@ if active_workspace in ("Review ChatMap reports", "Prepare map for uMap"):
                 except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
                     st.error(f"Could not load saved progress: {exc}")
         
-        with st.expander("Step 2 — Load reports from ChatMap", expanded=True):
+        with st.expander("Step 2: Load reports from ChatMap", expanded=True):
             chatmap_upload = st.file_uploader("Choose the report file downloaded from ChatMap", type=["geojson", "json"], key="chatmap_geojson_upload")
             if chatmap_upload and st.button("Load and check reports", type="primary", key="import_chatmap"):
                 try:
@@ -1251,7 +773,7 @@ if active_workspace in ("Review ChatMap reports", "Prepare map for uMap"):
         
     records = st.session_state.chatmap_review_records
     if active_workspace == "Review ChatMap reports" and records:
-        st.markdown('<p class="umap-step-label">Step 2 of 3 · Review</p>', unsafe_allow_html=True)
+        st.header("Check the reports")
         st.caption("Check each report, resolve change warnings, and save your decision. Only approved reports can move to the map-preparation step.")
         status_counts = {status: sum(1 for r in records.values() if r.get("status") == status) for status in REVIEW_STATUSES}
         status_labels = {
@@ -1267,7 +789,7 @@ if active_workspace in ("Review ChatMap reports", "Prepare map for uMap"):
         st.caption(f"{conflict_count} report(s) have newer information that needs checking. These reports cannot be included in the map file until the warning is resolved.")
     
     
-        with st.expander("C. Detect text-quality issues and inconsistent labels", expanded=False):
+        with st.expander("Find text problems and labels that don’t match", expanded=False):
             st.caption("Local checks only: whitespace, case/format variants, and similar values within the same field. Similarity is a clue, not proof. No report text is sent to an external service.")
             if st.button("Scan reviewed text", key="chatmap_text_quality_scan"):
                 issue_rows = []
@@ -1346,7 +868,7 @@ if active_workspace in ("Review ChatMap reports", "Prepare map for uMap"):
                 issue_rows = st.session_state.chatmap_text_quality_issues
                 if issue_rows:
                     st.write(f"**Whitespace findings:** {len(issue_rows)}")
-                    st.dataframe(pd.DataFrame(issue_rows), use_container_width=True)
+                    st.dataframe(pd.DataFrame(issue_rows), width="stretch")
                     st.warning("Whitespace cleanup is proposed, not applied automatically.")
                     if st.button("Approve and apply whitespace-only cleanup", key="approve_whitespace_cleanup"):
                         changed = apply_approved_whitespace_cleanup(records)
@@ -1374,7 +896,7 @@ if active_workspace in ("Review ChatMap reports", "Prepare map for uMap"):
                     st.dataframe(pd.DataFrame([
                         {"Value": value, "Count": finding["counts"].get(value, 0)}
                         for value in finding["values"]
-                    ]), use_container_width=True)
+                    ]), width="stretch")
                     st.caption("Review the context before merging. Similar spelling can represent different places, objects, or meanings.")
                     approved_value = st.text_input(
                         "Approved canonical value (editable)",
@@ -1398,10 +920,10 @@ if active_workspace in ("Review ChatMap reports", "Prepare map for uMap"):
             else:
                 st.info("Run the scan to inspect whitespace issues and likely text variants.")
     
-        with st.expander("D. Review and correct one report", expanded=True):
+        with st.expander("Review and correct one report", expanded=True):
             ids = list(records.keys())
             status_labels = {"New": "Not checked yet", "Needs correction": "Needs more checking", "Verified": "Approved for map", "Rejected": "Do not use"}
-            labels = {rid: f"{rid} — {status_labels.get(records[rid].get('status', 'New'), records[rid].get('status', 'New'))}" + (" ⚠ needs another check" if records[rid].get("conflict") else "") for rid in ids}
+            labels = {rid: f"{rid}: {status_labels.get(records[rid].get('status', 'New'), records[rid].get('status', 'New'))}" + (" (needs another check)" if records[rid].get("conflict") else "") for rid in ids}
             selected_id = st.selectbox("Report", options=ids, format_func=lambda rid: labels[rid], key="selected_chatmap_report")
             record = records[selected_id]
             st.write("**Original information from ChatMap (kept unchanged)**")
@@ -1420,7 +942,7 @@ if active_workspace in ("Review ChatMap reports", "Prepare map for uMap"):
                 key=f"review_props_{selected_id}",
                 help="This box shows the report details as structured text. Change only the information you need and keep the punctuation around it. If you are unsure, leave it unchanged and write a note below."
             )
-            status_labels = {"New": "Not checked yet — I have not reviewed this report", "Needs correction": "Needs more checking — not ready for the map", "Verified": "Approved for map — I checked this report", "Rejected": "Do not use — this report should not appear on the map"}
+            status_labels = {"New": "Not checked yet", "Needs correction": "Needs more checking, not ready for the map", "Verified": "Approved for the map, I checked it", "Rejected": "Do not use on the map"}
             status = st.selectbox("What is the review result?", options=REVIEW_STATUSES, format_func=lambda value: status_labels.get(value, value), index=REVIEW_STATUSES.index(record.get("status", "New")), key=f"review_status_{selected_id}")
             notes = st.text_area("Notes for the next person (optional)", value=record.get("notes", ""), key=f"review_notes_{selected_id}")
             if st.button("Save this report", type="primary", key="save_chatmap_review"):
@@ -1441,7 +963,6 @@ if active_workspace in ("Review ChatMap reports", "Prepare map for uMap"):
                     st.error(f"Could not save this report: {exc}")
 
 if active_workspace == "Prepare map for uMap":
-    st.markdown('<p class="umap-step-label">Step 3 of 3 · Prepare and export</p>', unsafe_allow_html=True)
     st.header("Prepare your map")
     st.write("Use this page to make a file of approved reports for your uMap map. Nothing is sent to uMap automatically.")
     if not records:
@@ -1449,19 +970,19 @@ if active_workspace == "Prepare map for uMap":
     else:
         publishable = reviewed_geojson(records)
         ready_count = len(publishable["features"])
-        st.subheader("Step 1 — Check what is ready")
+        st.subheader("Step 1: Check what is ready")
         st.write(f"**Reports ready for your map: {ready_count} of {len(records)}**")
         if ready_count:
             st.dataframe(pd.DataFrame([
                 {"Report": rid, "Review result": {"New": "Not checked yet", "Needs correction": "Needs more checking", "Verified": "Approved for map", "Rejected": "Do not use"}.get(rec.get("status"), rec.get("status")), "Needs another check": "Yes" if rec.get("conflict") else "No", "Notes": rec.get("notes", "")}
                 for rid, rec in records.items()
-            ]), use_container_width=True)
+            ]), width="stretch")
             st.caption("Only reports marked **Verified** with no unresolved change warning are included.")
             with st.expander("Preview the approved reports"):
                 st.json(publishable)
         else:
             st.warning("No reports are ready yet. Return to **Review ChatMap reports**, check each report, choose **Verified**, and save it. Resolve any change warnings first.")
-        st.subheader("Step 2 — Download reports for uMap")
+        st.subheader("Step 2: Download reports for uMap")
         st.write("Save the approved reports file to your computer. You will add this file to uMap yourself.")
         st.download_button(
             "Download approved reports for uMap",
@@ -1471,7 +992,7 @@ if active_workspace == "Prepare map for uMap":
             disabled=not bool(publishable["features"]),
             key="download_verified_chatmap_geojson"
         )
-        st.subheader("Step 3 — Save your progress for next time")
+        st.subheader("Step 3: Save your progress for next time")
         st.write("Keep this backup safe. It remembers your corrections and review decisions. It is not the file you import into your map.")
         st.download_button(
             "Download saved review progress",
@@ -1480,7 +1001,7 @@ if active_workspace == "Prepare map for uMap":
             mime="application/json",
             key="download_chatmap_review_ledger"
         )
-        st.subheader("Step 4 — Add the approved file to uMap")
+        st.subheader("Step 4: Add the approved file to uMap")
         st.markdown("""
         1. Open your uMap map and enter edit mode.
         2. Choose **Import data** and select the file named verified_for_umap.geojson.

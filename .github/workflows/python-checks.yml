@@ -16,7 +16,7 @@ jobs:
           python-version: '3.11'
       - name: Install dependencies
         run: pip install -r requirements.txt
-      - name: Compile app
-        run: python -m py_compile app.py
-      - name: Run review workflow tests
+      - name: Compile the app
+        run: python -m py_compile app.py layer.py
+      - name: Run the tests
         run: python -m unittest discover -s tests -v
