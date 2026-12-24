@@ -19,7 +19,9 @@ The version from December 2026 is a rebuild of that part. It was tested with mad
 5. Choose the title, fields, labels and photo of the pop-up. You see the pop-up of a real place.
 6. Download the file and import it into uMap. The app shows the steps.
 
-What you don't change stays as it was: colors, icons, numbers and positions. The app doesn't correct words by itself.
+What you don't change stays as it was, also after a trip through Excel: texts, colors, icons, numbers and positions. The app doesn't correct words by itself.
+
+The pop-up text goes into the columns `name` and `description`. If your places already have other texts there, the app warns you and says how many it would replace.
 
 There are two kinds of pop-up:
 
