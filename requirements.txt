@@ -1,4 +1,4 @@
-streamlit>=1.69,<2
+streamlit>=1.65,<2
 openpyxl>=3.1
 pyspellchecker>=0.8.2,<1.0
 spylls>=0.1.7,<1.0

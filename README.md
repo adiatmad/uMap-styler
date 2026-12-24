@@ -2,6 +2,8 @@
 
 Prepare a layer for [uMap](https://umap.hotosm.org/): edit the places as a table, add a list from Excel, and design the pop-up. It also has a review for reports from [ChatMap](https://chatmap.hotosm.org/).
 
+[Open the app](https://adiatmad.github.io/uMap-styler/)
+
 ## Where it was used
 
 I made it for the evacuation maps in Karangasem, Bali. You can open them: [Tulamben](https://umap.hotosm.org/en/map/route-evacuation-in-tulamben-village-karangasem-ba_1382) and [Amerta Bhuana](https://umap.hotosm.org/en/map/route-evacuation-in-amerta-bhuana-village-karangas_1871). I used it to edit the map data, combine files and style the pop-ups. BPBD Karangasem and the villages collected the data. Nobody else has used the app on a real map yet, as far as I know.
@@ -27,9 +29,9 @@ There are two kinds of pop-up:
 | Empty fields | Left out | The label still shows |
 | You change a value in uMap later | The pop-up keeps the old text | The pop-up follows |
 
-## Run it
+## Run it on your own computer
 
-You need Python 3.11 or newer.
+Most people don't need this. For your own copy you need Python 3.11 or newer.
 
 ```bash
 pip install -r requirements.txt
@@ -38,11 +40,20 @@ streamlit run app.py
 
 Tests: `python -m unittest discover -s tests`
 
-`layer.py` has the functions for tables, lists and pop-ups. `app.py` has the screens and the ChatMap review. The [spec](specs/001-style-map-layer/spec.md) says what the app must do.
+`index.html` is the browser version for GitHub Pages. It lists the files that the app needs, so add new files there. `layer.py` has the functions for tables, lists and pop-ups. `app.py` has the screens and the ChatMap review. The [spec](specs/001-style-map-layer/spec.md) says what the app must do.
 
 ## Your data
 
-The app processes files on the server that runs it and does not save them. Names, phone numbers and photos become public when you publish the map, so check that people agreed.
+| | [Browser version](https://adiatmad.github.io/uMap-styler/) | [Streamlit version](https://umap-styler.streamlit.app/) |
+|---|---|---|
+| Where your file goes | Nowhere. It stays on your device | To a server in the United States |
+| First visit | Downloads about 40 MB | Downloads less |
+| After 12 hours without visitors | Always there | Asleep. Select the button and wait a minute or two |
+| Best for | Normal use, and files with names or phone numbers | A slow connection or an old phone |
+
+Both run the same code. The browser version uses [stlite](https://github.com/whitphx/stlite), which runs Python and Streamlit inside the browser.
+
+Neither version saves your files. Names, phone numbers and photos become public when you publish the map, so check that people agreed.
 
 ## ChatMap review
 

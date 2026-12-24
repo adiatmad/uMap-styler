@@ -3,6 +3,7 @@ import copy
 import hashlib
 import json
 import re
+import sys
 
 import pandas as pd
 import streamlit as st
@@ -248,6 +249,10 @@ def download_layer(places, design):
     if way == ways[0]:
         result = layer.write_descriptions(places, title, fields, photo, labels)
         st.caption("This fills the columns name and description, which uMap shows in its standard pop-up.")
+        lost = layer.replaced(places, result)
+        if lost:
+            st.warning("The map already has other texts there, and this file replaces them: " + ", ".join(f"{column} in {count} place{'' if count == 1 else 's'}" for column, count in lost.items())
+                       + ("." if "description" in fields or "description" not in lost else ". To keep your own descriptions, add **description** to the fields above."))
     else:
         result, renamed = layer.rename_unusable(places, [title, *fields, *([photo] if photo else [])])
         new = lambda c: renamed.get(c, c)
@@ -270,7 +275,9 @@ if active_workspace == "Prepare a map layer":
         current = edit_places()
         add_list(current)
         download_layer(current, design_popup(current))
-    st.write("Your files are processed on the server that runs this app and are not saved. Names, phone numbers and photos become public when you publish the map.")
+    st.write(("Your files stay on this device. The app runs inside your browser and sends them nowhere. " if sys.platform == "emscripten" else
+              "Your files are processed on a server in the United States and are not saved. In the [browser version](https://adiatmad.github.io/uMap-styler/) they stay on your device. ")
+             + "Names, phone numbers and photos become public when you publish the map.")
 else:
     st.title({"Review ChatMap reports": "Review ChatMap reports", "Prepare map for uMap": "Approved ChatMap reports"}.get(active_workspace, "How the ChatMap review works"))
 

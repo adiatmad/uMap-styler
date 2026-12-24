@@ -1,16 +1,30 @@
 """Edit, join and describe the places of a uMap layer. No screen here, so everything can be tested."""
 import copy
+import csv
 import io
+import itertools
 import json
 import re
 
 import pandas as pd
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 
 ROW = "_row"  # connects a line in Excel with its place
 STYLE = "_umap_options"
 
 
 # --- reading ---
+
+def _separator(text):
+    """The sign that gives the most rows the same number of columns. A comma can also be part of a heading or a number."""
+    def fit(separator):
+        try:
+            sizes = [len(row) for row in itertools.islice(csv.reader(io.StringIO(text), delimiter=separator), 30) if row]
+        except csv.Error:
+            return 0, 0
+        return sum(size == sizes[0] > 1 for size in sizes), sizes[0] if sizes else 0
+    return max(",;\t", key=fit)
+
 
 def read_table(name, data):
     """A CSV or Excel file as text, exactly as written: 0812 stays 0812 and N/A stays N/A."""
@@ -20,9 +34,7 @@ def read_table(name, data):
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
         text = data.decode("cp1252", errors="replace")
-    header = text.split("\n", 1)[0]
-    separator = max(",;\t", key=header.count)
-    return pd.read_csv(io.StringIO(text), sep=separator, dtype=str, keep_default_na=False)
+    return pd.read_csv(io.StringIO(text), sep=_separator(text), dtype=str, keep_default_na=False)
 
 
 def _find(columns, names):
@@ -142,20 +154,29 @@ def apply_table(features, table):
         properties = out[number - 1].get("properties") or {}
         for column, text in line.items():
             text = "" if text is None or (isinstance(text, float) and pd.isna(text)) else str(text)
-            if text == (before.at[number, column] if column in before else ""):
+            old = before.at[number, column] if column in before else ""
+            if text in (old, _excel_text(old)):
                 continue
             changed += 1
+            out[number - 1]["properties"] = properties
             if text == "":
                 properties.pop(column, None)
             else:
                 properties[column] = _typed(text, properties.get(column))
-        out[number - 1]["properties"] = properties
     return out, changed
+
+
+def _excel_text(text):
+    """Excel can't store control characters, and it has one kind of line break."""
+    return ILLEGAL_CHARACTERS_RE.sub("", re.sub("\r\n?", "\n", text))
 
 
 def excel_of(features):
     buffer = io.BytesIO()
-    to_table(features).to_excel(buffer, index_label=ROW)
+    with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
+        to_table(features).map(_excel_text).to_excel(writer, index_label=ROW)
+        for cell in (c for line in writer.book.active for c in line if c.data_type == "f"):
+            cell.data_type = "s"  # "=1+1" is a text here, not a formula
     return buffer.getvalue()
 
 
@@ -288,11 +309,23 @@ def write_descriptions(features, title, fields, photo=None, labels=None):
     return out
 
 
+def replaced(before, after):
+    """How many texts of each column are different now. Empty cells that got a text don't count."""
+    count = {}
+    for old, new in zip(before, after):
+        new = new.get("properties") or {}
+        for column, value in (old.get("properties") or {}).items():
+            if _show(value) and _show(value) != _show(new.get(column)):
+                count[column] = count.get(column, 0) + 1
+    return count
+
+
 # --- result ---
 
 def without_place(features):
     """Numbers of the places that would not show up on the map."""
-    return [i for i, f in enumerate(features, 1) if not (f.get("geometry") or {}).get("coordinates")]
+    shape = lambda f: f.get("geometry") or {}
+    return [i for i, f in enumerate(features, 1) if not (shape(f).get("coordinates") or shape(f).get("geometries"))]
 
 
 def geojson_of(features):
