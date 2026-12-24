@@ -55,6 +55,16 @@ class RoundTrip(unittest.TestCase):
         out, changed = L.apply_table(PLACES, table)
         self.assertEqual((changed, [f["properties"]["name"] for f in out]), (1, ["Lapangan", "Titik Kumpul 2", "Jalur Evakuasi"]))
 
+    def test_excel_changes_no_text_by_itself(self):
+        for text in ("=1+1", "=SUM(A1)", "line\r\nline", "line\rline", "pasted\x0bfrom Word", " spaces ", "007"):
+            features = [place("A", note=text)]
+            back, changed = L.apply_table(features, L.table_from_excel("a.xlsx", L.excel_of(features)))
+            self.assertEqual((back, changed), (features, 0), repr(text))
+
+    def test_a_place_without_values_stays_as_it_was(self):
+        features = [{"type": "Feature", "geometry": None, "properties": None}, place("A")]
+        self.assertEqual(L.apply_table(features, L.to_table(features)), (features, 0))
+
     def test_excel_without_the_row_numbers_is_refused(self):
         with self.assertRaisesRegex(ValueError, "_row is missing"):
             L.table_from_excel("a.csv", b"name\nx\n")
@@ -63,6 +73,18 @@ class RoundTrip(unittest.TestCase):
 
 
 class Reading(unittest.TestCase):
+    def test_a_comma_inside_a_heading_does_not_separate_columns(self):
+        for header, columns in (('"Name, address, phone";age', ["Name, address, phone", "age"]), ('"a;b;c",d', ["a;b;c", "d"]), ('"two\nlines",b;c,d', ["two\nlines", "b;c", "d"]), ("one", ["one"])):
+            self.assertEqual(list(L.read_table("a.csv", (header + "\n").encode())), columns)
+
+    def test_excel_leaves_the_commas_of_a_heading_without_quotes(self):
+        table = L.read_table("a.csv", "Name, address, phone, note;age\nAna;1,5\nBeto;2\n".encode())
+        self.assertEqual(list(table["age"]), ["1,5", "2"])
+
+    def test_a_group_of_shapes_has_a_place(self):
+        group = {"type": "GeometryCollection", "geometries": [{"type": "Point", "coordinates": [115.5, -8.2]}]}
+        self.assertEqual(L.without_place([{"type": "Feature", "geometry": group, "properties": {}}, {"type": "Feature", "geometry": None, "properties": {}}]), [2])
+
     def test_table_with_coordinates(self):
         features = L.read_layer("a.csv", "nama;Latitude;Longitude;hp\nPura;-8,27;115,59;0812\nX;;;\n".encode("utf-8-sig"))
         self.assertEqual(features[0]["geometry"]["coordinates"], [115.59, -8.27])
@@ -102,6 +124,13 @@ class PopUp(unittest.TestCase):
         out = L.write_descriptions(PLACES, "name", ["kapasitas", "kontak", "hp"], "foto")
         self.assertEqual([f["properties"]["description"] for f in out], ["**kapasitas:** 350\n**hp:** 0812", "**kapasitas:** 80.5", ""])
         self.assertEqual(out[0]["properties"]["_umap_options"], STYLE)
+
+    def test_counts_the_texts_that_the_pop_up_replaces(self):
+        features = [place("A", description="Written by hand", code="T1"), place("B", code="T2"), place("C", description="", code="C")]
+        self.assertEqual(L.replaced(features, L.write_descriptions(features, "name", ["code"])), {"description": 1})
+        self.assertEqual(L.replaced(features, L.write_descriptions(features, "code", ["code"])), {"name": 2, "description": 1})
+        kept = L.write_descriptions(features, "name", ["description", "code"])
+        self.assertIn("Written by hand", kept[0]["properties"]["description"])
 
     def test_names_that_umap_cannot_read(self):
         features = [place("A", **{"no-hp": "1", "no hp": "2", "Nama.PO": "3"})]

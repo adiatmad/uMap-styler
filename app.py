@@ -249,6 +249,10 @@ def download_layer(places, design):
     if way == ways[0]:
         result = layer.write_descriptions(places, title, fields, photo, labels)
         st.caption("This fills the columns name and description, which uMap shows in its standard pop-up.")
+        lost = layer.replaced(places, result)
+        if lost:
+            st.warning("The map already has other texts there, and this file replaces them: " + ", ".join(f"{column} in {count} place{'' if count == 1 else 's'}" for column, count in lost.items())
+                       + ("." if "description" in fields or "description" not in lost else ". To keep your own descriptions, add **description** to the fields above."))
     else:
         result, renamed = layer.rename_unusable(places, [title, *fields, *([photo] if photo else [])])
         new = lambda c: renamed.get(c, c)

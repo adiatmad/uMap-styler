@@ -42,6 +42,13 @@ class ScreenTests(unittest.TestCase):
         self.ok(way.set_value(way.options[1]).run())
         self.assertIn("{capacity}", texts(app.code))
 
+    def test_warns_before_a_handwritten_description_is_replaced(self):
+        app = self.click(self.ok(start()), "Try it with three example places")
+        self.assertNotIn("replaces them", texts(app.warning))
+        app.session_state.places[0]["properties"]["description"] = "Written by hand"
+        self.ok(app.run())
+        self.assertIn("description in 1 place. To keep", texts(app.warning))
+
     def test_list_from_excel_reports_what_did_not_match(self):
         app = self.click(self.ok(start()), "Try it with three example places")
         book = io.BytesIO()
